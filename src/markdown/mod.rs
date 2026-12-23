@@ -1792,11 +1792,13 @@ fn convert_items_with_rects_lines_and_table_output(
             //    Only use struct-tree tables when they capture a majority (≥50%) of
             //    band items.  Incomplete struct trees (partial tagging) should fall
             //    through to geometry detection which sees all items.
+            let mut low_coverage_tables = Vec::new();
             if !struct_tables.is_empty() {
                 let st_tables = detect_tables_from_struct_tree(band_items, struct_tables, page);
                 for table in &st_tables {
                     let coverage = table.item_indices.len() as f32 / band_items.len().max(1) as f32;
                     if coverage < 0.5 {
+                        low_coverage_tables.push(table.clone());
                         continue;
                     }
                     for &idx in &table.item_indices {
@@ -2004,6 +2006,22 @@ fn convert_items_with_rects_lines_and_table_output(
                     }
                     table_output.record(page, &table, chart_prose_order);
                 }
+            }
+
+            // 4b. A tagged table too small for the coverage rule, when no other
+            //     detector found a table in its place.
+            for table in &low_coverage_tables {
+                let globals: Vec<usize> = table
+                    .item_indices
+                    .iter()
+                    .filter_map(|&idx| band_index_map.get(idx))
+                    .filter_map(|&page_idx| group.get(page_idx).map(|&(global_idx, _)| global_idx))
+                    .collect();
+                if globals.iter().any(|idx| table_items.contains(idx)) {
+                    continue;
+                }
+                table_items.extend(globals);
+                table_output.record(page, table, chart_prose_order);
             }
         }
 
@@ -2760,6 +2778,103 @@ mod tests {
 
         assert!(markdown.contains("|1|2|"), "{markdown}");
         assert!(markdown.contains("|7|8|"), "{markdown}");
+    }
+
+    /// A page of prose around a tagged 2x2 table, which covers far less than
+    /// half of the page's items.
+    fn small_tagged_table_page() -> (Vec<TextItem>, Vec<crate::structure_tree::StructTable>) {
+        use crate::structure_tree::{StructTable, StructTableCell, StructTableRow};
+        let mut items = Vec::new();
+        for line in 0..14 {
+            let y = 720.0 - line as f32 * 14.0 - if line < 7 { 0.0 } else { 60.0 };
+            let mut item = make_item_w(72.0, y, 400.0, 1);
+            item.text = format!("Sentence number {line} of the text around the table.");
+            items.push(item);
+        }
+        let cells = [("Name", 0), ("Load", 1), ("Beam", 2), ("Heavy", 3)];
+        for (text, mcid) in cells {
+            let x = 72.0 + (mcid % 2) as f32 * 120.0;
+            let y = 612.0 - (mcid / 2) as f32 * 14.0;
+            let mut item = make_item_w(x, y, 30.0, 1);
+            item.text = text.into();
+            item.mcid = Some(mcid);
+            items.push(item);
+        }
+        let row = |mcids: [i64; 2], is_header| StructTableRow {
+            cells: mcids
+                .iter()
+                .map(|&mcid| StructTableCell {
+                    is_header,
+                    mcids: vec![(mcid, 1)],
+                })
+                .collect(),
+        };
+        let table = StructTable {
+            rows: vec![row([0, 1], true), row([2, 3], false)],
+        };
+        (items, vec![table])
+    }
+
+    fn convert_tagged_page(
+        items: Vec<TextItem>,
+        rects: &[PdfRect],
+        struct_tables: &[crate::structure_tree::StructTable],
+    ) -> String {
+        to_markdown_from_items_with_rects_and_lines(
+            items,
+            MarkdownOptions::default(),
+            rects,
+            &[],
+            MarkdownDocumentContext {
+                page_thresholds: &HashMap::new(),
+                struct_roles: None,
+                struct_tables,
+                page_count: 1,
+                prefiltered_page_number_pages: None,
+                prefiltered_page_number_mask: None,
+                precomputed_chart_regions: None,
+            },
+        )
+    }
+
+    #[test]
+    fn small_tagged_table_is_kept_when_no_other_detector_finds_one() {
+        let (items, struct_tables) = small_tagged_table_page();
+        let markdown = convert_tagged_page(items, &[], &struct_tables);
+
+        assert!(markdown.contains("|Name|Load|"), "{markdown}");
+        assert!(markdown.contains("|Beam|Heavy|"), "{markdown}");
+        assert!(markdown.contains("Sentence number 13"), "{markdown}");
+    }
+
+    #[test]
+    fn partly_tagged_table_leaves_the_grid_to_rect_detection() {
+        let (mut items, struct_tables) = small_tagged_table_page();
+        // Two more rows of the same grid that the structure tree leaves out.
+        let mut rects = Vec::new();
+        for row in 0..4 {
+            for column in 0..2 {
+                let (x, y) = (72.0 + column as f32 * 120.0, 612.0 - row as f32 * 14.0);
+                if row > 1 {
+                    let mut item = make_item_w(x, y, 30.0, 1);
+                    item.text = format!("R{row}C{column}");
+                    items.push(item);
+                }
+                rects.push(PdfRect {
+                    x: x - 4.0,
+                    y: y - 3.0,
+                    width: 120.0,
+                    height: 14.0,
+                    page: 1,
+                });
+            }
+        }
+        let markdown = convert_tagged_page(items, &rects, &struct_tables);
+
+        assert!(markdown.contains("|Name|Load|"), "{markdown}");
+        assert!(markdown.contains("|R3C0|R3C1|"), "{markdown}");
+        assert_eq!(markdown.matches("Beam").count(), 1, "{markdown}");
+        assert_eq!(markdown.matches("|---|").count(), 1, "{markdown}");
     }
 
     #[test]

@@ -7,6 +7,15 @@ version. A separate release pull request bumps the manifests with
 version and date. Earlier releases are described in their
 [GitHub releases](https://github.com/firecrawl/pdf-inspector/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- A tagged table that covers less than half of the text items around it is
+  kept when no other detector finds a table in its place. It used to come out
+  as plain text on pages with much other text
+  ([#723](https://github.com/firecrawl/pdf-inspector/issues/723)).
+
 ## [1.27.2] - 2026-12-03
 
 Changes since 1.27.1.
