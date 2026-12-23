@@ -1131,6 +1131,12 @@ const ADJACENT_PAGE_MIN_CONTENT_WIDTH_EM: f32 = 26.0;
 type ContextualCandidateOccurrence = (u32, f32, Vec<(usize, u32)>);
 
 fn page_number_value(item: &TextItem) -> Option<u32> {
+    // A raised or lowered run belongs to the text beside it: an exponent, an
+    // index or a note mark is not a folio, wherever it sits on the page.
+    if item.is_script() {
+        return None;
+    }
+
     if !matches!(
         item.item_type,
         crate::types::ItemType::Text | crate::types::ItemType::FormField
@@ -3133,6 +3139,21 @@ mod tests {
             item_type: ItemType::Text,
             mcid: None,
             baseline_shift: 0.0,
+        }
+    }
+
+    #[test]
+    fn page_number_filter_keeps_raised_digits_at_page_edges() {
+        for y in [50.0, 750.0] {
+            let base = make_item(1, 72.0, y, "The limit is 10");
+            let mut exponent = make_item(1, 162.0, y + 4.0, "6");
+            let folio = make_item(1, 300.0, y - 20.0, "7");
+
+            exponent.baseline_shift = 4.0;
+            let kept = filter_markdown_page_numbers(vec![base, exponent, folio], 1);
+
+            let texts: Vec<_> = kept.iter().map(|item| item.text.as_str()).collect();
+            assert_eq!(texts, ["The limit is 10", "6"], "y = {y}");
         }
     }
 

@@ -7,6 +7,13 @@ version. A separate release pull request bumps the manifests with
 version and date. Earlier releases are described in their
 [GitHub releases](https://github.com/firecrawl/pdf-inspector/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- A superscript or subscript number near the top or bottom of a page, such as
+  the exponent in `10<sup>6</sup>`, is no longer removed as a page number.
+
 ## [1.27.2] - 2026-12-03
 
 Changes since 1.27.1.
