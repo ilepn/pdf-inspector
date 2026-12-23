@@ -7,6 +7,14 @@ version. A separate release pull request bumps the manifests with
 version and date. Earlier releases are described in their
 [GitHub releases](https://github.com/firecrawl/pdf-inspector/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- A short tagged document keeps its headings. When more than 15% of the lines
+  carried the same heading tag, a real heading right after a list was joined to
+  the list text.
+
 ## [1.27.2] - 2026-12-03
 
 Changes since 1.27.1.

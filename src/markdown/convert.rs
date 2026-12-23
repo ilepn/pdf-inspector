@@ -162,9 +162,14 @@ fn positioned_blocks_for_page<'a>(
 ///
 /// Some PDFs (e.g. British Academy grant guidance) tag every numbered paragraph
 /// line as H2, producing hundreds of false headings. We detect this by checking
-/// if any heading level accounts for >25% of tagged lines.
+/// if any heading level accounts for >15% of tagged lines.
+///
+/// Lines whose font alone makes them a heading do not count: a short document
+/// can have a real heading on every sixth line.
 fn detect_overused_struct_heading_levels(
     lines: &[TextLine],
+    base_size: f32,
+    heading_tiers: &[f32],
     struct_roles: Option<
         &std::collections::HashMap<u32, std::collections::HashMap<i64, StructRole>>,
     >,
@@ -181,7 +186,11 @@ fn detect_overused_struct_heading_levels(
         if let Some(role) = resolve_line_struct_role(line, roles) {
             total += 1;
             if let Some(level) = struct_role_heading_level(&role) {
-                *level_counts.entry(level).or_insert(0) += 1;
+                let font_size = line.items.first().map_or(base_size, |i| i.font_size);
+                let is_bold = crate::markdown::analysis::line_is_mostly_bold(line);
+                if detect_header_level(font_size, base_size, heading_tiers, is_bold).is_none() {
+                    *level_counts.entry(level).or_insert(0) += 1;
+                }
             }
         }
     }
@@ -832,7 +841,8 @@ pub(super) fn to_markdown_from_lines_with_tables_and_images(
     );
 
     // Detect struct heading levels that are overused (body text mistagged as headings)
-    let overused_heading_levels = detect_overused_struct_heading_levels(&lines, struct_roles);
+    let overused_heading_levels =
+        detect_overused_struct_heading_levels(&lines, base_size, &heading_tiers, struct_roles);
 
     let mut output = String::new();
     let mut current_page = 0u32;
@@ -2612,7 +2622,7 @@ mod tests {
         let mut roles = HashMap::new();
         roles.insert(1u32, page_roles);
 
-        let overused = detect_overused_struct_heading_levels(&lines, Some(&roles));
+        let overused = detect_overused_struct_heading_levels(&lines, 12.0, &[], Some(&roles));
         // H2 is on 20/30 = 67% of lines — should be suppressed
         assert!(
             overused.contains(&2),
@@ -2625,6 +2635,51 @@ mod tests {
             "H1 at 17% should also be suppressed: {:?}",
             overused
         );
+    }
+
+    #[test]
+    fn test_tagged_headings_in_a_larger_font_are_kept_in_a_short_document() {
+        // Four sections of a heading, a line of text and three list items:
+        // H2 is on 20% of the lines, but its font sets it apart from the text.
+        let mut lines = Vec::new();
+        let mut page_roles = HashMap::new();
+        let mut y = 700.0;
+        for (section, title) in ["Lists", "Table", "Notes", "Links"].iter().enumerate() {
+            let texts = [title, "A line of text.", "• One", "• Two", "• Three"];
+            for (row, text) in texts.iter().enumerate() {
+                let mcid = (section * 5 + row) as i64;
+                let mut item = make_item(text, 1, Some(mcid));
+                item.y = y;
+                y -= 14.0;
+                if row == 0 {
+                    item.font_size = 15.0;
+                    item.is_bold = true;
+                }
+                lines.push(make_line(vec![item]));
+                let role = if row == 0 {
+                    StructRole::H2
+                } else {
+                    StructRole::P
+                };
+                page_roles.insert(mcid, role);
+            }
+        }
+        let mut roles = HashMap::new();
+        roles.insert(1u32, page_roles);
+
+        let md = to_markdown_from_lines_with_tables_and_images(
+            lines,
+            MarkdownOptions::default(),
+            HashMap::new(),
+            HashMap::new(),
+            &HashMap::new(),
+            &std::collections::HashSet::new(),
+            Some(&roles),
+        );
+
+        for heading in ["## Lists", "## Table", "## Notes", "## Links"] {
+            assert!(md.lines().any(|line| line == heading), "{heading}: {md}");
+        }
     }
 
     #[test]
@@ -2651,7 +2706,7 @@ mod tests {
         let mut roles = HashMap::new();
         roles.insert(1u32, page_roles);
 
-        let overused = detect_overused_struct_heading_levels(&lines, Some(&roles));
+        let overused = detect_overused_struct_heading_levels(&lines, 12.0, &[], Some(&roles));
         assert!(
             overused.is_empty(),
             "No heading level should be overused: {:?}",
